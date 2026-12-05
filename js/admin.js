@@ -5,9 +5,9 @@
 let _staffCache = [];
 
 async function loadStaffCache() {
-  const { data } = await db.from('stf_profiles').select('*').order('name');
+  const { data, error } = await db.from('stf_profiles').select('*').order('name');
   _staffCache = data || [];
-  return _staffCache;
+  return { error };
 }
 
 function todayDateStr() {
@@ -18,7 +18,11 @@ function todayDateStr() {
 
 async function renderLookupPage(container) {
   container.innerHTML = `<div class="card"><p>Loading...</p></div>`;
-  await loadStaffCache();
+  const { error } = await loadStaffCache();
+  if (error) {
+    container.innerHTML = `<div class="card"><p class="error-msg">Could not load staff list. Please try again.</p></div>`;
+    return;
+  }
   const staffOptions = _staffCache
     .filter(p => p.role === 'staff')
     .map(p => `<option value="${p.id}">${escapeHtml(p.name)}${p.active ? '' : ' (pending)'}</option>`)
@@ -110,7 +114,11 @@ async function runLookup() {
 
 async function renderStaffPage(container) {
   container.innerHTML = `<div class="card"><p>Loading...</p></div>`;
-  const [, pendingTasksRes] = await Promise.all([loadStaffCache(), db.rpc('stf_list_pending_tasks')]);
+  const [staffRes, pendingTasksRes] = await Promise.all([loadStaffCache(), db.rpc('stf_list_pending_tasks')]);
+  if (staffRes.error || pendingTasksRes.error) {
+    container.innerHTML = `<div class="card"><p class="error-msg">Could not load staff data. Please try again.</p></div>`;
+    return;
+  }
   const pending = _staffCache.filter(p => !p.active);
   const active = _staffCache.filter(p => p.active);
   const pendingTasks = pendingTasksRes.data || [];
@@ -347,19 +355,22 @@ async function openTaskModal(staffId) {
 
 async function renderTaskModalBody(staff) {
   const sinceIso = new Date(Date.now() - 24 * 3600 * 1000).toISOString();
-  const { data: tasks } = await db.from('stf_tasks')
+  const { data: tasks, error: tasksErr } = await db.from('stf_tasks')
     .select('id,label,due_at,grace_minutes,created_at,alerted_at')
     .eq('staff_id', _taskStaffId)
     .gte('due_at', sinceIso)
     .order('due_at');
-  const { data: checkins } = await db.from('stf_checkins')
+  const { data: checkins, error: checkinsErr } = await db.from('stf_checkins')
     .select('captured_at')
     .eq('staff_id', _taskStaffId)
     .gte('captured_at', sinceIso);
+  const taskListHtml = (tasksErr || checkinsErr)
+    ? `<p class="error-msg">Could not load tasks. Please try again.</p>`
+    : renderTaskList(tasks || [], checkins || []);
   return `
     <div class="modal-title">One-Time Task - ${escapeHtml(staff.name)}</div>
     <p class="form-hint">For a single deadline (e.g. "reach by 3pm today"), separate from any recurring schedule set above - a staff member can have both.</p>
-    <div id="task-list">${renderTaskList(tasks || [], checkins || [])}</div>
+    <div id="task-list">${taskListHtml}</div>
     <div class="form-group" style="margin-top:14px;">
       <label>What / where (optional)</label>
       <input type="text" id="task-label" placeholder="e.g. Reach client site" />

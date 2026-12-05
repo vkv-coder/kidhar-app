@@ -9,7 +9,12 @@ let _zoneModalLng = null;
 async function renderSettingsPage(container) {
   container.innerHTML = `<div class="card"><p>Loading...</p></div>`;
 
-  const { data: zones } = await db.from('stf_zones').select('*').order('created_at');
+  const { data: zones, error } = await db.from('stf_zones').select('*').order('created_at');
+
+  if (error) {
+    container.innerHTML = `<div class="card"><p class="error-msg">Could not load zones. Please try again.</p></div>`;
+    return;
+  }
 
   container.innerHTML = `
     <div class="card">
